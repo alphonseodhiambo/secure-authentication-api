@@ -1,0 +1,10 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
+var b=WebApplication.CreateBuilder(args);var secret=Environment.GetEnvironmentVariable("JWT_SECRET")??"";if(Encoding.UTF8.GetByteCount(secret)<32)throw new Exception("Set JWT_SECRET (32+ bytes)");var password=Environment.GetEnvironmentVariable("DEMO_PASSWORD")??throw new Exception("Set DEMO_PASSWORD");var key=new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));var hasher=new PasswordHasher<string>();var hash=hasher.HashPassword("demo",password);
+b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>o.TokenValidationParameters=new(){ValidateIssuer=true,ValidIssuer="portfolio",ValidateAudience=true,ValidAudience="portfolio-api",ValidateIssuerSigningKey=true,IssuerSigningKey=key,ValidateLifetime=true,ClockSkew=TimeSpan.FromSeconds(30)});b.Services.AddAuthorization();b.Services.AddRateLimiter(o=>{o.RejectionStatusCode=429;o.AddFixedWindowLimiter("login",x=>{x.PermitLimit=5;x.Window=TimeSpan.FromMinutes(1);x.QueueLimit=0;});});var app=b.Build();app.UseRateLimiter();app.UseAuthentication();app.UseAuthorization();app.MapPost("/login",(Login x)=>{if(x.Username!="demo"||string.IsNullOrEmpty(x.Password)||hasher.VerifyHashedPassword("demo",hash,x.Password)==PasswordVerificationResult.Failed)return Results.Unauthorized();var token=new JwtSecurityToken("portfolio","portfolio-api",new[]{new Claim(ClaimTypes.Name,"demo"),new Claim(ClaimTypes.Role,"Reader")},expires:DateTime.UtcNow.AddMinutes(15),signingCredentials:new SigningCredentials(key,SecurityAlgorithms.HmacSha256));return Results.Ok(new{token=new JwtSecurityTokenHandler().WriteToken(token)});}).RequireRateLimiting("login");app.MapGet("/profile",(ClaimsPrincipal u)=>new{name=u.Identity?.Name}).RequireAuthorization();app.MapGet("/admin",()=>"admin only").RequireAuthorization(p=>p.RequireRole("Admin"));app.Run();record Login(string Username,string Password);
